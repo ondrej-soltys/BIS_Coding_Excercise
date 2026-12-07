@@ -1,22 +1,10 @@
 from pyspark.sql import functions as F
-
-from pyspark.sql.types import StringType, StructField, StructType
-
-
-def _all_strings(*cols: str) -> StructType:
-    return StructType([StructField(c, StringType(), True) for c in cols])
-
-
-RAW_SCHEMAS = {
-    "customers": _all_strings("CustomerID", "Country"),
-    "products": _all_strings("StockCode", "Description", "UnitPrice"),
-    "orders": _all_strings("InvoiceNo", "StockCode", "Quantity", "InvoiceDate", "CustomerID"),
-}
+from utils import RAW_SCHEMAS
 
 def understand_data(spark):
-    customers_df = load_csv(spark, "../data/customers.csv", "customers")
-    orders_df = load_csv(spark, "../data/orders.csv", "orders")
-    products_df = load_csv(spark, "../data/products.csv", "products")
+    customers_df = load_csv_with_schema(spark, "../data/raw/customers.csv", "customers")
+    orders_df = load_csv_with_schema(spark, "../data/raw/orders.csv", "orders")
+    products_df = load_csv_with_schema(spark, "../data/raw/products.csv", "products")
 
 
     #check distinc number of  ScotckCodes and CustomerIDs
@@ -72,7 +60,7 @@ def check_nulls_per_column(data_frame, data_frame_name):
     print("In dataset: {data_frame_name}".format(data_frame_name=data_frame_name))
     data_frame.select([F.sum(F.col(c).isNull().cast("int")).alias(c) for c in data_frame.columns]).show()
 
-def load_csv(spark, name, schema):
+def load_csv_with_schema(spark, name, schema):
     print(name)
     df =  spark.read.csv(name, inferSchema="false", header="true", encoding="UTF-8", schema=RAW_SCHEMAS.get(schema))
     print(df.count())
