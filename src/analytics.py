@@ -1,68 +1,64 @@
-from pyspark.sql import functions as F
-from utils import RAW_SCHEMAS
+from pyspark.sql import functions as F, Window
 
-def understand_data(spark):
-    customers_df = load_csv_with_schema(spark, "../data/raw/customers.csv", "customers")
-    orders_df = load_csv_with_schema(spark, "../data/raw/orders.csv", "orders")
-    products_df = load_csv_with_schema(spark, "../data/raw/products.csv", "products")
-
-
-    #check distinc number of  ScotckCodes and CustomerIDs
-    check_distinct_per_column(products_df, "StockCode", "products")
-    check_distinct_per_column(orders_df, "StockCode", "orders")
-    check_distinct_per_column(orders_df, "CustomerID", "orders")
-    check_distinct_per_column(customers_df, "CustomerID", "customers")
-
-    #check null values in the dataset
-    check_nulls_per_column(customers_df, "customers")
-    check_nulls_per_column(orders_df, "orders")
-    check_nulls_per_column(products_df, "products")
-
-    print("Products key: is StockCode unique?")
-    (products_df.groupBy("StockCode")
-     .agg(F.count("*").alias("n"), F.countDistinct("UnitPrice").alias("n_prices"),
-          F.countDistinct("Description").alias("n_desc"))
-     .filter("n > 1").orderBy(F.desc("n")).show(10, False))
-
-    print("Customers: unique? same customer in 2 countries?")
-    (customers_df.groupBy("CustomerID").agg(F.countDistinct("Country").alias("n"))
-     .filter("n > 1").show(20))
-
-    print("Orders: duplicates")
-    print(f"Orders: duplicates: {orders_df.count() - orders_df.dropDuplicates().count()}")
-    print("Orders: Quantity")
-    print("Orders Quantity < 0 by InvoiceNo prefix:")
-    orders_df.filter('Quantity < 0').groupBy(F.substring('InvoiceNo', 1, 1).alias('prefix')).count().show()
-    print(f"Orders Quantity = 0: {orders_df.filter('Quantity = 0').count()}")
-    print(f"Orders Quantity > 0: {orders_df.filter('Quantity > 0').count()}")
-    orders_df.select("Quantity").summary("min", "1%", "50%", "99%", "max").show()
-
-    print("Referential integrity (both directions) does not match:")
-    missing_products = orders_df.filter("StockCode IS NOT NULL").join(products_df, "StockCode", "left_anti").count()
-    missing_customers = orders_df.filter("CustomerID IS NOT NULL").join(customers_df, "CustomerID", "left_anti").count()
-
-    print(f"Orders with unknown StockCode: {missing_products}")
-    print(f"Orders with unknown CustomerID: {missing_customers}")
-
-    print("Non-product stock codes: list codes without digits only")
-    orders_df.filter(~F.col("StockCode").rlike(r"^\d{5}")).groupBy("StockCode").count().orderBy(F.desc("count")).show(50)
-
-    print("Product prices: zero, negative, extreme")
-    products_df.select("UnitPrice").summary("min", "1%", "50%", "99%", "max").show()
+# analytics
+def top_countries_by_customers(dim_customer, n=10):
+    return (dim_customer.filter(F.col("customer_id") != -1)
+        .groupBy("country").agg(F.countDistinct("customer_id").alias("customers"))
+        .orderBy(F.desc("customers")).limit(n))
 
 
+def revenue_by_country(fact, dim_customer):
+    return (fact.join(dim_customer, "customer_id")
+        .groupBy("country").agg(F.round(F.sum("revenue"), 2).alias("revenue"))
+        .orderBy(F.desc("revenue")))
 
-def check_distinct_per_column(data_frame, column_name, data_frame_name):
-    print("In dataset: {data_frame_name}, column name {column_name}".format(data_frame_name=data_frame_name, column_name=column_name))
-    data_frame.select(F.count("*").alias("rows"), F.countDistinct(column_name).alias(column_name + "_distinct")).show()
 
-def check_nulls_per_column(data_frame, data_frame_name):
-    print("In dataset: {data_frame_name}".format(data_frame_name=data_frame_name))
-    data_frame.select([F.sum(F.col(c).isNull().cast("int")).alias(c) for c in data_frame.columns]).show()
+def price_vs_volume(fact):
+    return (fact.filter(~F.col("is_non_product") & ~F.col("is_cancellation"))
+        .groupBy("stock_code", "unit_price").agg(F.sum("quantity").alias("volume"))
+        .orderBy("unit_price"))
 
-def load_csv_with_schema(spark, name, schema):
-    print(name)
-    df =  spark.read.csv(name, inferSchema="false", header="true", encoding="UTF-8", schema=RAW_SCHEMAS.get(schema))
-    print(df.count())
-    print(df.printSchema())
-    return df
+
+def top_price_drops(bronze_products, n=3):
+    df = (bronze_products
+        .withColumn("stock_code", F.upper(F.trim("stock_code")))
+        .withColumn("unit_price", F.col("unit_price").cast("double"))
+        .filter(F.col("unit_price") > 0)
+        .withColumn("version", F.monotonically_increasing_id()))
+    w = Window.partitionBy("stock_code").orderBy("version")
+    return (df.withColumn("prev_price", F.lag("unit_price").over(w))
+        .withColumn("price_drop", F.col("prev_price") - F.col("unit_price"))
+        .filter(F.col("price_drop") > 0)
+        .orderBy(F.desc("price_drop")).limit(n)
+        .select("stock_code", "description", "prev_price", "unit_price", "price_drop"))
+
+
+def run_analytics(spark, gold_dir, bronze_dir):
+    def read(name):
+        return spark.read.parquet(f"{gold_dir}/{name}")
+
+    def write(df, name):
+        df.write.mode("overwrite").parquet(f"{gold_dir}/{name}")
+
+    dim_customer = read("dim_customer")
+    fact = read("fact_sales")
+
+    print("1. Top 10 countries by customers")
+    top_countries = top_countries_by_customers(dim_customer)
+    write(top_countries, "agg_top_countries_by_customers")
+    top_countries.show(truncate=False)
+
+    print("2. Revenue by country")
+    revenue = revenue_by_country(fact, dim_customer)
+    write(revenue, "agg_revenue_by_country")
+    revenue.show(50, truncate=False)
+
+    print("3. Avg unit price vs volume")
+    price_volume = price_vs_volume(fact)
+    write(price_volume, "agg_price_vs_volume")
+    price_volume.show(truncate=False)
+
+    print("4. Top 3 price drops")
+    price_drops = top_price_drops(spark.read.parquet(f"{bronze_dir}/products"))
+    write(price_drops, "agg_top_price_drops")
+    price_drops.show(truncate=False)
