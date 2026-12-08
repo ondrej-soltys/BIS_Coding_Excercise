@@ -1,10 +1,11 @@
 from pyspark.sql import functions as F
 from utils import RAW_SCHEMAS
+from config import RAW_DIR
 
 def understand_data(spark):
-    customers_df = load_csv_with_schema(spark, "../data/raw/customers.csv", "customers")
-    orders_df = load_csv_with_schema(spark, "../data/raw/orders.csv", "orders")
-    products_df = load_csv_with_schema(spark, "../data/raw/products.csv", "products")
+    customers_df = load_csv_with_schema(spark, str(RAW_DIR / "customers.csv"), "customers")
+    orders_df = load_csv_with_schema(spark, str(RAW_DIR / "orders.csv"), "orders")
+    products_df = load_csv_with_schema(spark, str(RAW_DIR / "products.csv"), "products")
 
 
     #check distinc number of  ScotckCodes and CustomerIDs

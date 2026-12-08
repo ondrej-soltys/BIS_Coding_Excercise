@@ -1,164 +1,138 @@
 # Data Analysis Log – discoveries, issues, doubts and assumptions
 
-- I used AI to check with what kind of data I am dealing with for a better overview: https://archive.ics.uci.edu/dataset/352/online+retail
-
-# Different number of StockCodes in orders and products
-In data_frame: products, column name StockCode
-
-|rows|StockCode_distinct|
-|---:|---|
-|5635|              3965|
-
-In data_frame: orders, column name StockCode
-
-|  rows|StockCode_distinct|
-|---:|---|
-|541909|              4070|
-
-# Same number of distinct customers in orders and customer table
-In data_frame: orders, column name CustomerID
-
-|  rows|CustomerID_distinct|
-|---:|---|
-|541909|               4372|
+## Source
+The three CSVs are a split of the public **Online Retail** dataset (UK online gift
+shop, Dec 2010 – Dec 2011): https://archive.ics.uci.edu/dataset/352/online+retail
+I used AI to identify the dataset and get a better overview of the data.
 
 
-In data_frame: customers, column name CustomerID
+Profiling code: `src/etl/explore.py` (`./run.sh explore`).
 
-|rows|CustomerID_distinct|
-|---:|---|
-|4389|               4372|
+## 1. Keys
 
-# Null values in datasets
+| Table     | Column     | Rows    | Distinct |
+|-----------|------------|--------:|---------:|
+| products  | StockCode  | 5,635   | 3,965 |
+| orders    | StockCode  | 541,909 | 4,070 |
+| orders    | CustomerID | 541,909 | 4,372 |
+| customers | CustomerID | 4,389   | 4,372 |
 
-In dataset: customers
+- StockCode is **not unique** in products.
+- CustomerID is **not unique** in customers.
+- Orders use more distinct StockCodes than products contain.
 
-|CustomerID|Country|
-|---:|---|
-|         9|      0|
+## 2. Missing values
 
+| Table     | Column      | Nulls   |
+|-----------|-------------|--------:|
+| customers | CustomerID  | 9       |
+| orders    | CustomerID  | 135,080 |
+| products  | Description | 960     |
 
-In dataset: orders
+All other columns are complete.
 
-|InvoiceNo|StockCode|Quantity|InvoiceDate|CustomerID|
-|---:|---|---|---|---|
-|        0|        0|       0|          0|    135080|
+## 3. Products: several rows per StockCode
 
+| StockCode | rows | distinct prices | distinct descriptions |
+|-----------|-----:|----------------:|----------------------:|
+| 20713     | 8    | 8               | 7 |
+| 23084     | 8    | 8               | 7 |
+| 85175     | 7    | 7               | 6 |
+| 21830     | 7    | 7               | 6 |
+| 23131     | 6    | 6               | 5 |
 
-In dataset: products
+Every extra row of a StockCode has a different price.
 
-|StockCode|Description|UnitPrice|
-|---:|---|---|
-|        0|        960|        0|
+## 4. Customers in two countries
 
-Products key: is StockCode unique?
+| CustomerID | countries |
+|-----------:|----------:|
+| 12394 | 2 |
+| 12370 | 2 |
+| 12417 | 2 |
+| 12457 | 2 |
+| 12431 | 2 |
+| 12429 | 2 |
+| 12422 | 2 |
+| 12455 | 2 |
 
-|StockCode|n  |n_prices|n_desc|
-|---:|---|---|---|
-|20713    |8  |8       |7     |
-|23084    |8  |8       |7     |
-|85175    |7  |7       |6     |
-|21830    |7  |7       |6     |
-|23131    |6  |6       |5     |
-|21181    |6  |6       |5     |
-|23343    |5  |5       |5     |
-|37327    |5  |5       |4     |
-|72807A   |5  |5       |5     |
-|22501    |5  |5       |4     |
+The output also shows a NULL group (n = 9): the customers without an ID.
 
+## 5. Orders: duplicates and quantity
 
-Customers: unique? same customer in 2 countries?
+- Exact duplicate rows: **5,429**
 
+| Quantity < 0, InvoiceNo prefix | Rows  |
+|--------------------------------|------:|
+| C                              | 9,288 |
+| 5                              | 1,336 |
 
-|CustomerID|  n|
-|---:|---|
-|     12394|  2|
-|     12370|  2|
-|     12417|  2|
-|      NULL|  9|
-|     12457|  2|
-|     12431|  2|
-|     12429|  2|
-|     12422|  2|
-|     12455|  2|
+- Quantity = 0: 0 rows
+- Quantity > 0: 531,285 rows
+- Quantity percentiles: 1% = -2, median = 3, 99% = 100
 
+## 6. Referential integrity
 
-Orders: duplicates
-Orders: duplicates: 5429
-Orders: Quantity
-Orders Quantity < 0 by InvoiceNo prefix:
+| Check | Rows |
+|-------|-----:|
+| Order lines with StockCode not in products | 2,041 |
+| Order lines with CustomerID not in customers | 0 |
 
+StockCodes not starting with 5 digits (top values):
 
-|prefix|count|
-|---:|---|
-|     5| 1336|
-|     C| 9288|
+| StockCode | Rows |
+|-----------|-----:|
+| POST | 1,256 |
+| DOT | 710 |
+| M | 571 |
+| C2 | 144 |
+| D | 77 |
+| S | 63 |
+| BANK CHARGES | 37 |
+| AMAZONFEE | 34 |
+| CRUK | 16 |
+| DCGSSGIRL | 13 |
+| DCGSSBOY | 11 |
+| gift_0001_10 … gift_0001_50 | 34 |
+| PADS | 4 |
+| B | 3 |
+| other DCGS* codes, m | ~20 |
 
+These look like postage, fees, discounts and vouchers rather than products
+(interpretation, not checked).
 
-Orders Quantity = 0: 0
-Orders Quantity > 0: 531285
+## 7. Product prices
 
+| min | 1%   | median | 99%  |
+|----:|-----:|-------:|-----:|
+| 0   | 0.04 | 2.55   | 4.95 |
 
-|summary|Quantity|
-|---:|---|
-|    min|      -1|
-|     1%|    -2.0|
-|    50%|     3.0|
-|    99%|   100.0|
-|    max|     992|
+Some products have price 0.
 
+## Found while building the pipeline
 
-Referential integrity (both directions) does not match:
-Orders with unknown StockCode: 2041
-Orders with unknown CustomerID: 0
-Non-product stock codes: list codes without digits only
+These issues were not part of the initial profiling; they showed up while
+writing and testing the bronze/silver code.
 
+- CSV files start with a UTF-8 BOM, which ends up in the first column name.
+  Removed in bronze.
+- Some order StockCodes differ from products only in letter case
+  (e.g. `84509g` vs `84509G`). Silver upper-cases both sides.
+- One InvoiceDate is day-first (`15/5/2011 14:48`) and one has an invalid time
+  (`1/11/2011 12:90`). Silver parses with a fallback format; unparseable rows
+  go to quarantine.
+- Joining orders to raw products multiplies order lines, because a StockCode
+  has several rows. Silver keeps one row per product.
 
-|   StockCode|count|
-|---:|---|
-|        POST| 1256|
-|         DOT|  710|
-|           M|  571|
-|          C2|  144|
-|           D|   77|
-|           S|   63|
-|BANK CHARGES|   37|
-|   AMAZONFEE|   34|
-|        CRUK|   16|
-|   DCGSSGIRL|   13|
-|    DCGSSBOY|   11|
-|gift_0001_20|   10|
-|gift_0001_10|    9|
-|gift_0001_30|    8|
-|    DCGS0003|    5|
-|gift_0001_50|    4|
-|        PADS|    4|
-|           B|    3|
-|gift_0001_40|    3|
-|    DCGS0070|    2|
-|    DCGS0076|    2|
-|    DCGS0069|    2|
-|    DCGS0067|    1|
-|    DCGS0004|    1|
-|    DCGS0055|    1|
-|   DCGS0066P|    1|
-|    DCGS0073|    1|
-|    DCGS0068|    1|
-|    DCGS0071|    1|
-|    DCGS0074|    1|
-|           m|    1|
-|    DCGS0057|    1|
-|    DCGS0072|    1|
+## Decisions
 
-
-Product prices: zero, negative, extreme
-
-
-|summary|UnitPrice|
-|---:|---|
-|    min|        0|
-|     1%|     0.04|
-|    50%|     2.55|
-|    99%|     4.95|
-|    max|        5|
-
+| Issue | Decision |
+|-------|----------|
+| Duplicate order rows | dropped in silver |
+| Cancellations (prefix C) | kept, flagged, count as negative revenue |
+| Orders without customer | kept, mapped to customer -1 "Unknown" |
+| Customers without ID | dropped |
+| Several rows per StockCode | reduced to one row per code |
+| Non-product codes | flagged `is_non_product`, excluded from product analytics |
+| Price 0 | ignored in price averages |
+| EIRE, RSA | renamed to Ireland, South Africa |
