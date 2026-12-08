@@ -1,6 +1,5 @@
 from pyspark.sql import functions as F
-from utils import RAW_SCHEMAS
-from config import RAW_DIR
+from config import RAW_DIR, RAW_SCHEMAS
 
 def understand_data(spark):
     customers_df = load_csv_with_schema(spark, str(RAW_DIR / "customers.csv"), "customers")
